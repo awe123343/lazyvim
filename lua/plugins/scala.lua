@@ -3,7 +3,7 @@ local uv = vim.uv or vim.loop
 -- server JVM, which is always launched with JDK 25.
 local inherited_java_home = vim.env.JAVA_HOME
 local metals_java_bin
-local root_patterns = { ".git" }
+local root_patterns = { { ".git", "gradlew", "settings.gradle", "settings.gradle.kts" } }
 local ignored = {
   [".bloop"] = true,
   [".bsp"] = true,
@@ -201,7 +201,12 @@ local function should_attach(bufnr, explicit)
   if scala_filetype(bufnr) then
     return true
   end
-  local root = resolve_root(vim.api.nvim_buf_get_name(bufnr), explicit)
+  local path = vim.api.nvim_buf_get_name(bufnr)
+  local needed = require("config.gradle_scala").needs_metals(path)
+  if needed ~= nil then
+    return needed
+  end
+  local root = resolve_root(path, explicit)
   return has_metals_for_root(bufnr, root) or has_scala_source(root)
 end
 
@@ -357,6 +362,12 @@ return {
       metals_java_bin = vim.fs.joinpath(metals_java_home, "bin", "java")
       assert(vim.fn.executable(metals_java_bin) == 1, "nvim-metals requires a JDK 25 java executable")
       config.cmd_env = vim.tbl_deep_extend("force", {}, config.cmd_env or {})
+      -- Bloop accesses other projects at execution time and races parallel task creation.
+      config.cmd_env.GRADLE_OPTS = vim.trim(table.concat({
+        config.cmd_env.GRADLE_OPTS or vim.env.GRADLE_OPTS or "",
+        "-Dorg.gradle.configuration-cache=false",
+        "-Dorg.gradle.parallel=false",
+      }, " "))
       if inherited_java_home and inherited_java_home ~= "" then
         config.cmd_env.JAVA_HOME = inherited_java_home
       end
@@ -394,6 +405,20 @@ return {
           end
         end,
       })
+    end,
+  },
+  {
+    "mfussenegger/nvim-dap",
+    optional = true,
+    opts = function()
+      -- The IntelliJ launcher needs an attached IntelliJ client.
+      local dap = require("dap")
+      dap.providers.configs["metals.java"] = function(bufnr)
+        if vim.bo[bufnr].filetype == "java" and #vim.lsp.get_clients({ bufnr = bufnr, name = "metals" }) > 0 then
+          return { { type = "scala", request = "launch", name = "Metals: launch Java main" } }
+        end
+        return {}
+      end
     end,
   },
 }

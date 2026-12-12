@@ -263,8 +263,19 @@ function M.install_debug_main_shim()
   return true
 end
 
+function M.root_dir(bufnr, on_dir)
+  if vim.bo[bufnr].filetype == "java" then
+    local path = vim.api.nvim_buf_get_name(bufnr)
+    if require("config.gradle_scala").needs_metals(path) then
+      return
+    end
+  end
+  require("intellij-lsp.config").build().root_dir(bufnr, on_dir)
+end
+
 function M.setup(opts)
   vim.lsp.config("intellij", {
+    root_dir = M.root_dir,
     before_init = M.wrap_before_init(function(params, config)
       local before_init = require("intellij-lsp.config").build().before_init
       before_init(params, config)

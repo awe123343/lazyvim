@@ -1,25 +1,5 @@
 vim.opt.rtp:prepend(vim.fn.getcwd())
 
-local original_backend = vim.env.NVIM_JVM_LSP
-
-local function load_policy(backend)
-  vim.env.NVIM_JVM_LSP = backend
-  package.loaded["config.jvm_lsp"] = nil
-  return require("config.jvm_lsp")
-end
-
-local function load_kotlin_spec(backend)
-  vim.env.NVIM_JVM_LSP = backend
-  package.loaded["config.jvm_lsp"] = nil
-  return dofile(vim.fn.getcwd() .. "/lua/plugins/kotlin.lua")[1]
-end
-
-local function load_intellij_spec(backend)
-  vim.env.NVIM_JVM_LSP = backend
-  package.loaded["config.jvm_lsp"] = nil
-  return dofile(vim.fn.getcwd() .. "/lua/plugins/intellij.lua")[1]
-end
-
 local function load_intellij_lsp()
   package.loaded["config.intellij_lsp"] = nil
   return require("config.intellij_lsp")
@@ -36,66 +16,80 @@ local function make_project(files)
   return root
 end
 
-local function test_policy()
-  assert(load_policy(nil).use_intellij(), "IntelliJ must be the default backend")
-  assert(load_policy("intellij").use_intellij(), "intellij must select the IntelliJ backend")
-  assert(not load_policy("legacy").use_intellij(), "legacy must restore jdtls and kotlin_lsp")
+local function intellij_spec()
+  for _, spec in ipairs(require("plugins.intellij")) do
+    if spec[1] == "gipo355/nvim-intellij-lsp" then
+      return spec
+    end
+  end
+  error("missing IntelliJ LSP spec")
 end
 
-local function test_legacy_kotlin_config()
-  local spec = load_kotlin_spec("legacy")
-  local server = spec.opts.servers.kotlin_lsp
+local function test_intellij_filetypes()
+  local spec = intellij_spec()
+  assert(vim.deep_equal(spec.ft, { "java", "kotlin" }), "IntelliJ must load for Java and Kotlin")
+  assert(spec.opts.kotlin == true, "IntelliJ must handle Kotlin")
+end
 
-  assert(server.enabled == true, "legacy Kotlin LSP must be enabled")
-  assert(
-    vim.deep_equal(server.cmd, { "kotlin-lsp", "--stdio" }),
-    "legacy Kotlin LSP must use the Mason kotlin-lsp stdio command"
-  )
-  assert(
-    server.cmd_env.JAVA_HOME == "/Library/Java/JavaVirtualMachines/zulu-21.jdk/Contents/Home",
-    "legacy Kotlin LSP must use the Java 21 runtime"
-  )
-  assert(type(server.root_dir) == "function", "legacy Kotlin LSP must provide native root_dir")
-  assert(
-    not (spec.opts.setup and spec.opts.setup.kotlin_lsp),
-    "legacy Kotlin LSP must not use deprecated lspconfig setup"
-  )
+local function test_gradle_java_routing()
+  local root = vim.fn.resolve(make_project({
+    "settings.gradle.kts",
+    ".bloop/app.json",
+    "app/src/main/java/Use.java",
+    "app/src/main/kotlin/Use.kt",
+  }))
+  local function target(name, dependencies, scala)
+    local project = {
+      name = name,
+      sources = { root .. "/" .. name .. "/src/main/java" },
+      dependencies = dependencies,
+      scala = scala,
+    }
+    assert(vim.fn.writefile({ vim.json.encode({ project = project }) }, root .. "/.bloop/" .. name .. ".json") == 0)
+  end
+  local java = root .. "/app/src/main/java/Use.java"
+  local needs_metals = require("config.gradle_scala").needs_metals
+  assert(needs_metals(java) == nil, "invalid export must preserve workspace detection")
+  target("app", { "lib" })
+  target("lib", { "core" })
+  assert(needs_metals(java) == nil, "missing dependency must not force a server")
+  target("core", {})
+  assert(needs_metals(java) == false, "pure Java dependencies must stay on IntelliJ")
+  target("core", {}, { version = "2.13.18" })
+  assert(needs_metals(java), "transitive Scala dependency needs Metals")
 
-  local root = nil
-  local bufnr = vim.fn.bufadd(vim.fn.getcwd() .. "/tests/jvm_lsp_spec.lua")
-  server.root_dir(bufnr, function(dir)
-    root = dir
-  end)
-  assert(
-    root == vim.fs.dirname(vim.fn.getcwd() .. "/tests/jvm_lsp_spec.lua"),
-    "legacy Kotlin LSP root_dir must call on_dir with a fallback root"
-  )
-
-  local project = make_project({ "settings.gradle", "build.gradle", "src/Main.kt" })
-  local project_root
-  local project_buf = vim.fn.bufadd(vim.fs.joinpath(project, "src/Main.kt"))
-  server.root_dir(project_buf, function(dir)
-    project_root = dir
-  end)
-  assert(
-    project_root == vim.fn.resolve(project),
-    "legacy Kotlin root_dir must prefer workspace Gradle markers"
-  )
-  vim.fn.delete(project, "rf")
-
-  local client = { server_capabilities = { documentFormattingProvider = true } }
-  server.on_attach(client)
-  assert(not client.server_capabilities.documentFormattingProvider, "legacy Kotlin formatting must stay disabled")
+  local saved = package.loaded["intellij-lsp.config"]
+  package.loaded["intellij-lsp.config"] = {
+    build = function()
+      return {
+        root_dir = function(_, on_dir)
+          on_dir(root)
+        end,
+      }
+    end,
+  }
+  local function intellij_root(path, ft)
+    local buf = vim.fn.bufadd(path)
+    vim.bo[buf].filetype = ft
+    local result
+    require("config.intellij_lsp").root_dir(buf, function(dir)
+      result = dir
+    end)
+    return result
+  end
+  assert(not intellij_root(java, "java"))
+  assert(intellij_root(root .. "/app/src/main/kotlin/Use.kt", "kotlin") == root)
+  target("app", {})
+  assert(intellij_root(java, "java") == root)
+  package.loaded["intellij-lsp.config"] = saved
+  vim.fn.delete(root, "rf")
 end
 
 local function test_intellij_build_tool_config()
-  local spec = load_intellij_spec("intellij")
+  local spec = intellij_spec()
   local intellij_lsp = load_intellij_lsp()
 
-  assert(
-    spec.opts.build_tool == nil,
-    "IntelliJ LSP must select the build tool per workspace"
-  )
+  assert(spec.opts.build_tool == nil, "IntelliJ LSP must select the build tool per workspace")
   assert(type(spec.config) == "function", "IntelliJ LSP must use a custom config wrapper")
 
   local gradle = make_project({ "settings.gradle.kts", "pom.xml" })
@@ -411,13 +405,12 @@ local function test_intellij_debug_main()
 end
 
 local ok, err = xpcall(function()
-  test_policy()
-  test_legacy_kotlin_config()
+  test_intellij_filetypes()
+  test_gradle_java_routing()
   test_intellij_build_tool_config()
   test_intellij_dap_adapter()
   test_intellij_debug_main()
 end, debug.traceback)
-vim.env.NVIM_JVM_LSP = original_backend
 
 if not ok then
   io.stderr:write(err .. "\n")

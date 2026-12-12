@@ -1,9 +1,21 @@
-local jvm_lsp = require("config.jvm_lsp")
-
 return {
   {
+    "nvim-treesitter/nvim-treesitter",
+    opts = { ensure_installed = { "java" } },
+  },
+  {
+    "neovim/nvim-lspconfig",
+    opts = {
+      -- Prevent Mason from auto-enabling previously installed JVM servers.
+      servers = {
+        jdtls = { enabled = false },
+        kotlin_lsp = { enabled = false },
+        kotlin_language_server = { enabled = false },
+      },
+    },
+  },
+  {
     "gipo355/nvim-intellij-lsp",
-    enabled = jvm_lsp.use_intellij(),
     ft = { "java", "kotlin" },
     opts = {
       kotlin = true,
