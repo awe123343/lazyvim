@@ -1,0 +1,11 @@
+import groovy.json.JsonOutput
+
+// Gradle's XML uses display names, which can omit the method entirely.
+allprojects {
+    tasks.withType(Test).configureEach {
+        afterTest { test, result ->
+            def event = [test.className, test.name, result.resultType.name(), result.exception?.message]
+            new File(System.getProperty("nvim.junit.events")).append(JsonOutput.toJson(event) + "\n", "UTF-8")
+        }
+    }
+}
