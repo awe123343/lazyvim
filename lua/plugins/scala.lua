@@ -312,6 +312,47 @@ local function setup_mappings(bufnr)
   end
 end
 
+local function java25(home)
+  if not home or home == "" then
+    return nil
+  end
+  local java = vim.fs.joinpath(home, "bin", "java")
+  local release = vim.fs.joinpath(home, "release")
+  if vim.fn.executable(java) == 1 and vim.fn.filereadable(release) == 1 then
+    for _, line in ipairs(vim.fn.readfile(release)) do
+      if line:match('^JAVA_VERSION="25%D') then
+        return java
+      end
+    end
+  end
+end
+
+local function find_metals_java()
+  local override = vim.env.METALS_JAVA_HOME
+  if override and override ~= "" then
+    return java25(override), "METALS_JAVA_HOME must point to JDK 25"
+  end
+
+  local java = java25(inherited_java_home)
+  if java then
+    return java
+  end
+  if vim.fn.has("mac") == 1 then
+    local result = vim.system({ "/usr/libexec/java_home", "-v", "25" }, { text = true }):wait()
+    if result.code == 0 then
+      java = java25(vim.trim(result.stdout))
+    end
+  else
+    for _, home in ipairs(vim.fn.glob("/usr/lib/jvm/*", false, true)) do
+      java = java25(home)
+      if java then
+        break
+      end
+    end
+  end
+  return java, "nvim-metals requires JDK 25. Set METALS_JAVA_HOME to its installation directory"
+end
+
 local function metals_command(config, bufnr)
   local metals_config = require("metals.config")
   local probe = vim.deepcopy(config)
@@ -357,10 +398,6 @@ return {
       config.init_options.statusBarProvider = "off"
       config.settings = vim.tbl_deep_extend("force", {}, config.settings or {})
       config.settings.serverVersion = "[2.min,)"
-      local metals_java_home = vim.trim(vim.fn.system({ "/usr/libexec/java_home", "-v25" }))
-      assert(vim.v.shell_error == 0, "nvim-metals requires JDK 25")
-      metals_java_bin = vim.fs.joinpath(metals_java_home, "bin", "java")
-      assert(vim.fn.executable(metals_java_bin) == 1, "nvim-metals requires a JDK 25 java executable")
       config.cmd_env = vim.tbl_deep_extend("force", {}, config.cmd_env or {})
       -- Bloop accesses other projects at execution time and races parallel task creation.
       config.cmd_env.GRADLE_OPTS = vim.trim(table.concat({
@@ -394,6 +431,14 @@ return {
         group = group,
         callback = function(args)
           if should_attach(args.buf, config.workspace_folders) then
+            if not metals_java_bin then
+              local java, err = find_metals_java()
+              if not java then
+                vim.notify_once(err, vim.log.levels.ERROR)
+                return
+              end
+              metals_java_bin = java
+            end
             vim.api.nvim_buf_call(args.buf, function()
               local root_config = vim.deepcopy(config)
               local command = metals_command(root_config, args.buf)
