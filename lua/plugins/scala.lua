@@ -333,7 +333,7 @@ local function find_metals_java()
     return java25(override), "METALS_JAVA_HOME must point to JDK 25"
   end
 
-  local java = java25(inherited_java_home)
+  local java = java25(inherited_java_home) or java25(vim.fn.expand("~/.local/share/mise/installs/java/zulu-25"))
   if java then
     return java
   end
