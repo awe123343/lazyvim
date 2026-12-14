@@ -318,7 +318,11 @@ local function java25(home)
   end
   local java = vim.fs.joinpath(home, "bin", "java")
   local release = vim.fs.joinpath(home, "release")
-  if vim.fn.executable(java) == 1 and vim.fn.filereadable(release) == 1 then
+  if
+    vim.fn.executable(java) == 1
+    and vim.fn.executable(vim.fs.joinpath(home, "bin", "javac")) == 1
+    and vim.fn.filereadable(release) == 1
+  then
     for _, line in ipairs(vim.fn.readfile(release)) do
       if line:match('^JAVA_VERSION="25%D') then
         return java
@@ -327,18 +331,42 @@ local function java25(home)
   end
 end
 
+local function mise_java25()
+  if vim.fn.executable("mise") ~= 1 then
+    return nil
+  end
+  local result = vim.system({ "mise", "ls", "--installed", "java", "--json" }, { text = true }):wait()
+  if result.code ~= 0 then
+    return nil
+  end
+  local ok, installs = pcall(vim.json.decode, result.stdout)
+  if not ok or type(installs) ~= "table" then
+    return nil
+  end
+
+  local fallback
+  for _, install in ipairs(installs) do
+    local java = java25(install.install_path)
+    if java and install.active then
+      return java
+    end
+    fallback = fallback or java
+  end
+  return fallback
+end
+
 local function find_metals_java()
   local override = vim.env.METALS_JAVA_HOME
   if override and override ~= "" then
     return java25(override), "METALS_JAVA_HOME must point to JDK 25"
   end
 
-  local java = java25(inherited_java_home) or java25(vim.fn.expand("~/.local/share/mise/installs/java/zulu-25"))
+  local java = java25(inherited_java_home) or mise_java25()
   if java then
     return java
   end
   if vim.fn.has("mac") == 1 then
-    local result = vim.system({ "/usr/libexec/java_home", "-v", "25" }, { text = true }):wait()
+    local result = vim.system({ "/usr/libexec/java_home", "-F", "-v", "25" }, { text = true }):wait()
     if result.code == 0 then
       java = java25(vim.trim(result.stdout))
     end
@@ -348,6 +376,13 @@ local function find_metals_java()
       if java then
         break
       end
+    end
+  end
+  if not java and vim.fn.executable("java") == 1 then
+    -- Resolve shims to the actual JVM before passing an absolute path to Metals.
+    local result = vim.system({ "java", "-XshowSettings:properties", "-version" }, { text = true }):wait()
+    if result.code == 0 then
+      java = java25(result.stderr:match("%sjava%.home = ([^\n]+)"))
     end
   end
   return java, "nvim-metals requires JDK 25. Set METALS_JAVA_HOME to its installation directory"
