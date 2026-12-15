@@ -4,6 +4,8 @@
 
 local opt = vim.opt
 
+require("config.clipboard")
+
 -- Tab settings (treat hard tabs as 4 spaces)
 opt.tabstop = 4
 -- opt.shiftwidth = 4

@@ -13,3 +13,13 @@ The config uses `JAVA_HOME` if it points to JDK 25, then checks the mise
 on macOS.
 To override discovery, set `METALS_JAVA_HOME` to the JDK 25 directory
 containing `bin/java` before starting Neovim.
+
+## Terminal clipboard
+
+Yanks, deletes and changes copy to the terminal clipboard via OSC 52.
+Inside tmux, Neovim uses `tmux load-buffer -w` to update the tmux buffer
+and forward the text to the terminal. The terminal must allow OSC 52 writes.
+
+`p` and `P` use the last clipboard entry from this Neovim instance, even
+when running locally. Use the terminal paste shortcut (such as ⌘V on macOS)
+for text copied in another application.
