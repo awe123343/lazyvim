@@ -2,17 +2,15 @@
 -- In Rex (no tmux): move between nvim windows; at the edge, ask Rex to focus the neighbouring pane.
 local function nav(wincmd, direction, tmux_cmd)
   return function()
-    if vim.env.TMUX or not vim.env.REX_SESSION then
+    -- A full block ID selects the session that currently owns this pane.
+    local target = vim.env.REX_BLOCK or vim.env.REX_SESSION
+    if vim.env.TMUX or not target then
       return vim.cmd(tmux_cmd)
     end
     local win = vim.fn.winnr()
     vim.cmd("wincmd " .. wincmd)
     if vim.fn.winnr() == win then
-      vim.system({
-        vim.env.REX_BIN_DIR .. "/rex", "-S", vim.env.REX_SERVER,
-        "api", "call", "session.focus_direction",
-        vim.json.encode({ session_id = vim.env.REX_SESSION, direction = direction, wrap = true }),
-      })
+      vim.system({ vim.env.REX_BIN_DIR .. "/rex", "focus", "-s", target, "--wrap", direction })
     end
   end
 end
